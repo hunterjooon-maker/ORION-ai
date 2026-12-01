@@ -180,6 +180,22 @@ async function send() {
   `);
 });
 
+function describeFailure(code) {
+  if (/quota|credit|billing|insufficient/i.test(code)) {
+    return { status: 503, text: "خدمة الذكاء الاصطناعي غير متاحة حالياً بسبب نفاد الرصيد. يرجى شحن رصيد حساب OpenAI ثم المحاولة مرة أخرى." };
+  }
+  if (/invalid_api_key|401|403/i.test(code)) {
+    return { status: 503, text: "مفتاح OpenAI غير صالح أو غير مفعّل. يرجى التحقق من إعدادات الخادم." };
+  }
+  if (/rate_limit|429/i.test(code)) {
+    return { status: 429, text: "عدد الطلبات كبير حالياً، يرجى الانتظار قليلاً ثم المحاولة مرة أخرى." };
+  }
+  if (/timeout|ETIMEDOUT|ECONNRESET|APIConnection/i.test(code)) {
+    return { status: 504, text: "انتهت مهلة الاتصال بالذكاء الاصطناعي، يرجى المحاولة مرة أخرى." };
+  }
+  return { status: 500, text: "تعذر الاتصال بالذكاء الاصطناعي" };
+}
+
 app.post("/api/chat", async (req, res) => {
   try {
     const message = req.body && req.body.message;
@@ -197,20 +213,19 @@ app.post("/api/chat", async (req, res) => {
     res.json({ reply });
 
   } catch (error) {
-    console.error("ORION error:", error.message, error.code || "");
-    const isBillingIssue = /quota|credit|billing|insufficient/i.test(String(error.code));
-    res.status(isBillingIssue ? 503 : 500).json({
-      error: isBillingIssue
-        ? "خدمة الذكاء الاصطناعي غير متاحة حالياً بسبب نفاد الرصيد. يرجى شحن رصيد حساب OpenAI ثم المحاولة مرة أخرى."
-        : "تعذر الاتصال بالذكاء الاصطناعي",
-      code: error.code || error.status || "unknown",
-      debug: error.details
-    });
+    console.error("ORION error:", error.code || "", (error.details || []).join(" | "));
+    const { status, text } = describeFailure(String(error.code || ""));
+    res.status(status).json({ error: text, code: error.code || "unknown" });
   }
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, openaiKeyConfigured: Boolean(openaiApiKey), model: MODEL });
+  res.json({
+    ok: true,
+    openaiKeyConfigured: Boolean(openaiApiKey),
+    openaiKeyVariables: openaiKeySources.map(([name]) => name),
+    model: MODEL
+  });
 });
 
 app.use((err, req, res, next) => {
