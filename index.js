@@ -11,12 +11,21 @@ const SYSTEM_PROMPT =
   "أنت ORION AI، مساعد ذكي يتحدث العربية، ودود ودقيق. أجب دائماً باللغة العربية الفصحى الواضحة ما لم يطلب المستخدم لغة أخرى.";
 const MAX_MESSAGE_LENGTH = 4000;
 
-const openaiApiKey = process.env.OPENAI_API_KEY || process.env.OPENAIAPIKEY;
-let openaiClient = null;
-function getOpenAIClient() {
-  if (!openaiApiKey) return null;
-  if (!openaiClient) openaiClient = new OpenAI({ apiKey: openaiApiKey });
-  return openaiClient;
+const openaiKeySources = [
+  ["OPENAI_API_KEY", process.env.OPENAI_API_KEY],
+  ["OPENAIAPIKEY", process.env.OPENAIAPIKEY]
+]
+  .map(([name, value]) => [name, (value || "").trim()])
+  .filter(([, value], index, all) => value && all.findIndex(([, v]) => v === value) === index);
+const openaiApiKey = openaiKeySources.length ? openaiKeySources[0][1] : "";
+const openaiClients = new Map();
+function getOpenAIClient(apiKey) {
+  if (!openaiClients.has(apiKey)) openaiClients.set(apiKey, new OpenAI({ apiKey }));
+  return openaiClients.get(apiKey);
+}
+
+function redact(text) {
+  return String(text || "").replace(/(sk|vck|xai)[-_][A-Za-z0-9_\-*]+/g, "[redacted]").slice(0, 200);
 }
 
 async function replyViaGateway(message) {
@@ -30,9 +39,8 @@ async function replyViaGateway(message) {
   return text;
 }
 
-async function replyViaOpenAI(message) {
-  const client = getOpenAIClient();
-  if (!client) throw new Error("OPENAI_API_KEY is not configured");
+async function replyViaOpenAI(message, apiKey) {
+  const client = getOpenAIClient(apiKey);
   const result = await client.chat.completions.create({
     model: MODEL,
     messages: [
@@ -44,10 +52,12 @@ async function replyViaOpenAI(message) {
 }
 
 async function generateReply(message) {
-  const providers = openaiApiKey
-    ? [["OpenAI", replyViaOpenAI], ["AI Gateway", replyViaGateway]]
-    : [["AI Gateway", replyViaGateway]];
+  const providers = [
+    ...openaiKeySources.map(([keyName, apiKey]) => [`OpenAI(${keyName})`, (m) => replyViaOpenAI(m, apiKey)]),
+    ["AI Gateway", replyViaGateway]
+  ];
   const failures = [];
+  const details = [];
   for (const [name, provider] of providers) {
     try {
       const reply = await provider(message);
@@ -55,11 +65,13 @@ async function generateReply(message) {
       throw new Error("Empty response");
     } catch (error) {
       failures.push(`${name}:${error.code || error.status || error.name || "error"}`);
-      console.error(`ORION ${name} error:`, error.status || "", error.message);
+      details.push(`${name}:${error.status || ""}:${redact(error.message)}`);
+      console.error(`ORION ${name} error:`, error.status || "", redact(error.message));
     }
   }
   const error = new Error("All AI providers failed");
   error.code = failures.join(",");
+  error.details = details;
   throw error;
 }
 
@@ -191,7 +203,8 @@ app.post("/api/chat", async (req, res) => {
       error: isBillingIssue
         ? "خدمة الذكاء الاصطناعي غير متاحة حالياً بسبب نفاد الرصيد. يرجى شحن رصيد حساب OpenAI ثم المحاولة مرة أخرى."
         : "تعذر الاتصال بالذكاء الاصطناعي",
-      code: error.code || error.status || "unknown"
+      code: error.code || error.status || "unknown",
+      debug: error.details
     });
   }
 });
