@@ -2,7 +2,6 @@ require("dotenv").config({ path: [".env.development.local", ".env"], quiet: true
 
 const express = require("express");
 const OpenAI = require("openai");
-const { generateText } = require("ai");
 
 const app = express();
 app.use(express.json({ limit: "100kb" }));
@@ -21,6 +20,8 @@ function getOpenAIClient() {
 }
 
 async function replyViaGateway(message) {
+  // "ai" is ESM-only; a dynamic import keeps this CommonJS entrypoint loadable on Vercel.
+  const { generateText } = await import("ai");
   const { text } = await generateText({
     model: `openai/${MODEL}`,
     system: SYSTEM_PROMPT,
@@ -43,10 +44,9 @@ async function replyViaOpenAI(message) {
 }
 
 async function generateReply(message) {
-  const providers = [
-    ["AI Gateway", replyViaGateway],
-    ["OpenAI", replyViaOpenAI]
-  ];
+  const providers = openaiApiKey
+    ? [["OpenAI", replyViaOpenAI], ["AI Gateway", replyViaGateway]]
+    : [["AI Gateway", replyViaGateway]];
   let lastError;
   for (const [name, provider] of providers) {
     try {
@@ -185,9 +185,14 @@ app.post("/api/chat", async (req, res) => {
   } catch (error) {
     console.error("ORION error:", error.message);
     res.status(500).json({
-      error: "تعذر الاتصال بالذكاء الاصطناعي"
+      error: "تعذر الاتصال بالذكاء الاصطناعي",
+      code: error.code || error.status || "unknown"
     });
   }
+});
+
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, openaiKeyConfigured: Boolean(openaiApiKey), model: MODEL });
 });
 
 app.use((err, req, res, next) => {
