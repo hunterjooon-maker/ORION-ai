@@ -47,18 +47,20 @@ async function generateReply(message) {
   const providers = openaiApiKey
     ? [["OpenAI", replyViaOpenAI], ["AI Gateway", replyViaGateway]]
     : [["AI Gateway", replyViaGateway]];
-  let lastError;
+  const failures = [];
   for (const [name, provider] of providers) {
     try {
       const reply = await provider(message);
       if (reply && reply.trim()) return reply;
       throw new Error("Empty response");
     } catch (error) {
-      lastError = error;
+      failures.push(`${name}:${error.code || error.status || error.name || "error"}`);
       console.error(`ORION ${name} error:`, error.status || "", error.message);
     }
   }
-  throw lastError;
+  const error = new Error("All AI providers failed");
+  error.code = failures.join(",");
+  throw error;
 }
 
 app.get("/", (req, res) => {
