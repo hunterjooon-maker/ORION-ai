@@ -185,9 +185,12 @@ app.post("/api/chat", async (req, res) => {
     res.json({ reply });
 
   } catch (error) {
-    console.error("ORION error:", error.message);
-    res.status(500).json({
-      error: "تعذر الاتصال بالذكاء الاصطناعي",
+    console.error("ORION error:", error.message, error.code || "");
+    const isBillingIssue = /quota|credit|billing|insufficient/i.test(String(error.code));
+    res.status(isBillingIssue ? 503 : 500).json({
+      error: isBillingIssue
+        ? "خدمة الذكاء الاصطناعي غير متاحة حالياً بسبب نفاد الرصيد. يرجى شحن رصيد حساب OpenAI ثم المحاولة مرة أخرى."
+        : "تعذر الاتصال بالذكاء الاصطناعي",
       code: error.code || error.status || "unknown"
     });
   }
